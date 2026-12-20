@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: clinic
+      POSTGRES_PASSWORD: clinic
+      POSTGRES_DB: clinic
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clinic -d clinic"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # One-off job: create tables and load synthetic data the first time.
+  seed:
+    build: .
+    command: ["python", "-m", "clinic_agent.db.seed", "--if-empty"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://clinic:clinic@postgres:5432/clinic
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://clinic:clinic@postgres:5432/clinic
+      CHROMA_DIR: /app/var/chroma
+    ports:
+      - "8501:8501"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  # The same tools, served over MCP streamable HTTP for other MCP clients.
+  mcp-server:
+    build: .
+    command: ["python", "-m", "clinic_agent.mcp_server", "--http", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://clinic:clinic@postgres:5432/clinic
+    ports:
+      - "8000:8000"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
